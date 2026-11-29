@@ -293,8 +293,8 @@ Open WinService
 
 Object oMain is a Panel
     Set Label to ((psProduct(ghoApplication)) * CS_WSUMainProgramHeader2)
-    Set Size to 310 455
-    Set piMinSize to 310 415
+    Set Size to 325 455
+    Set piMinSize to 325 415
     Set Location to 1 1
     Set Maximize_Icon to False
     Set Icon to "WindowsServices.ico"
