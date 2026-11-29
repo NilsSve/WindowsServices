@@ -63,7 +63,6 @@ loginEncryptionkey.inc
 
 # Workspace specific
 **/Data/compileheader.h
-**/Help/**/*.hnd
 **/Help/**/Assets
 **/Help/**/HTML
 **/Help/**/HTMLHelpWindowsServices
@@ -71,7 +70,6 @@ loginEncryptionkey.inc
 **/Help/**/Online Help
 **/HelpText**/*.*
 **/Help/**/DFProgramsStyles.hns
-**/Help/DFWinServiceManager.hnd
 
 **/Install
 **/Capture
