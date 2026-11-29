@@ -209,7 +209,7 @@ Class cWindowsServiceFunctions is a cObject
     Function CreateService tNSSMWinService NSSMWinService Returns tNSSMReply
         String sPath sParams sTmp sRetval sProgramPath sServiceName
         String[] sValueArray sValueArray2
-        Integer iRetval i iItems
+        Integer iRetval i iItems iStopRetval
         tNSSMReply NSSMReply NSSMTemp
 
         Get CheckServiceParameters NSSMWinService to NSSMReply
@@ -249,6 +249,15 @@ Class cWindowsServiceFunctions is a cObject
         //
         // Execute command "Install" & catch the output:
         Get ExternalProgramResult of ghoExternalProgramResult CS_NSSM_Program sParams sPath (&sValueArray) to iRetval
+        // How NSSM stops the service: no Ctrl+C step (a DataFlex program has no console), and time for the
+        // program's OnStop after WM_CLOSE. See CS_NSSM_AppStopMethodSkip. The result of these two does not
+        // change iRetval: the service is installed either way, only with NSSM's own stop defaults.
+        If (iRetval = 0) Begin
+            Move ("set" * sServiceName * CS_NSSM_AppStopMethodSkip * "1") to sParams
+            Get ExternalProgramResult of ghoExternalProgramResult CS_NSSM_Program sParams sPath (&sValueArray2) to iStopRetval
+            Move ("set" * sServiceName * CS_NSSM_AppStopMethodWindow * String(CI_NSSM_StopWaitMilliSeconds)) to sParams
+            Get ExternalProgramResult of ghoExternalProgramResult CS_NSSM_Program sParams sPath (&sValueArray2) to iStopRetval
+        End
 //        If (sValueArray[0] contains CS_ServiceInstallRequireAdminRights) Begin
 //            Send Stop_Box "Windows reports that installing a service requires Administrator rights. Cannot continue."
 //            Function_Return NSSMTemp

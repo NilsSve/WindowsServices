@@ -1,6 +1,6 @@
 Use Dfbitmap.pkg
 Use cApplication.pkg
-Use WinServiceLanguageConstants.inc
+Use WinServiceLanguageConstants.h.pkg
 
 Class cExitButton is a Button
     Procedure Construct_Object

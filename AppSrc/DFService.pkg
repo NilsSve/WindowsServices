@@ -6,7 +6,11 @@
 // Author......: Allan Kim Eriksen
 // Version     : 2019.1
 // Created.....: 18/9 2003
-// Last updated: 22/12 2022 Nils Svedmyr
+// Last updated: 29/11 2026 The service stops cleanly: the wait between two OnProcess calls hears NSSM's
+//               WM_CLOSE/WM_QUIT (DFServiceWait.pkg), DoProcess then sends the new OnStop event and
+//               ends the program. cDFService is a cObject again: as a dbAppView_ it asked for a client
+//               area the service program does not have (error 98, MSG_ADD_MDI_DIALOG) and hung there.
+//               22/12 2022 Nils Svedmyr
 //               Moved logging logic to the cApplicationDFService.pkg file to allocate for better
 //               error handling/logging.
 //               12/9 2019 Nils Svedmyr
@@ -29,8 +33,8 @@
 Use Winkern.pkg
 Use WinShell.pkg
 Use vWin32fh.pkg
-Use WinServiceLanguageConstants.inc
-Use cWindowsServiceFunctions.inc
+Use WinServiceLanguageConstants.h.pkg
+Use cWindowsServiceFunctions.h.pkg
 
 // This will get added to the service program name (without the .exe part),
 // and created in the Programs folder:
@@ -53,6 +57,9 @@ External_Function DfServiceSleep "Sleep" kernel32.dll ;
     Returns Integer
 #ENDIF
 
+// The wait between two OnProcess calls, which hears a stop request - see DFServiceWait.pkg.
+Use DFServiceWait.pkg
+
 Use Dfclient.pkg
 Use Dfdafmac.pkg
 
@@ -60,7 +67,7 @@ Use Dfdafmac.pkg
 // *** MAIN CLASS: ***
 // Do all your actions in the OnProcess event
 //************************************************************************
-Class cDFService is a dbAppView_ //cObject
+Class cDFService is a cObject
 
     Procedure Construct_object
         Forward Send Construct_Object
@@ -71,6 +78,11 @@ Class cDFService is a dbAppView_ //cObject
 
         // Private, don't touch!
         Property Boolean private.DoNotDisturb False
+
+        // True when Windows asked the service to stop (NSSM posted WM_CLOSE or WM_QUIT). DoProcess then
+        // ends its loop, sends OnStop and ends the program. A long OnProcess can check
+        // ServiceStopRequested between batches and return early.
+        Property Boolean pbStopRequested False
 
         Send DoOpenWorkspace of ghoApplication "Config.ws"
     End_Procedure
@@ -84,6 +96,26 @@ Class cDFService is a dbAppView_ //cObject
     // Place your code in this event! (In the instantiated object)
     Procedure OnProcess
     End_Procedure
+
+    // *** Stop event ***
+    // Sent once when the service has been asked to stop, after the last OnProcess has returned and before
+    // the program ends. Close files, finish a log, release what OnProcess holds. Keep it short: NSSM waits
+    // 10 seconds for the program to end (the Services Manager sets that when it installs a service), then
+    // kills it.
+    Procedure OnStop
+    End_Procedure
+
+    // Answers True when the service has been asked to stop. Reads the message queue without waiting, so a
+    // long OnProcess can call it between batches:
+    //     If (ServiceStopRequested(Self)) Procedure_Return
+    Function ServiceStopRequested Returns Boolean
+        If (pbStopRequested(Self) = False) Begin
+            If (DFServiceStopMessageInQueue()) Begin
+                Set pbStopRequested to True
+            End
+        End
+        Function_Return (pbStopRequested(Self))
+    End_Function
 
     { Visibility=Private }
     { MethodType=Event  NoDoc=True }
@@ -101,10 +133,13 @@ Class cDFService is a dbAppView_ //cObject
         Integer iSleep
 
         Send LogMessage "DoProcess called"
-        While (1)   // Never ending.
+        // Runs until Windows asks the service to stop (see DFServiceWaitForStopMessage above).
+        While (pbStopRequested(Self) = False)
             Send OnPreProcess
-            Get piSleepBetweenProcess to iSleep
-            Send MakeServiceSleep iSleep   
+            If (pbStopRequested(Self) = False) Begin
+                Get piSleepBetweenProcess to iSleep
+                Send MakeServiceSleep iSleep
+            End
             // Note: If a "/debug" or "-debug" parameter was passed on the command line,
             // we will jump out of the eternal loop after *one* iteration.
             If (pbDebugMode(ghoApplication) = True) Begin
@@ -112,13 +147,19 @@ Class cDFService is a dbAppView_ //cObject
             End
         Loop
 
+        Send LogMessage "Stop requested - the service is stopping."
+        Send OnStop
+        Send LogMessage "OnStop done - the service stopped cleanly."
+        Send Exit_Application
     End_Procedure
 
-    // This message is used so the main loop
-    // of events above doesn't strain the CPU to much.
+    // The wait between two OnProcess calls, so the loop above doesn't strain the CPU. It wakes up early,
+    // and sets pbStopRequested, when Windows asks the service to stop. (It used to be a plain Sleep, which
+    // never saw that request.)
     Procedure MakeServiceSleep Integer iMillSec
-        Integer iVoid
-        Move (DfServiceSleep(iMillSec)) to iVoid
+        If (DFServiceWaitForStopMessage(iMillSec)) Begin
+            Set pbStopRequested to True
+        End
     End_Procedure
 
 End_Class

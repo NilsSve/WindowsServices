@@ -78,3 +78,7 @@ loginEncryptionkey.inc
 
 # Claude Code session/worktree scratch (local agent state - never commit)
 .claude/
+**/Help/**/*.hnd-journal
+**/Help/**/*.lck
+# DataFlex 26 package cache: what df-cli installs for WindowsServices.sws (filled again from the .sws.lock)
+/DfPkg/

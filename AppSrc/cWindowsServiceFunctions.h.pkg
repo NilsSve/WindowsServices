@@ -77,6 +77,12 @@ Define CS_NSSM_DisplayNameText      for "DisplayName"   // Service display name.
 Define CS_NSSM_DescriptionText      for "Description"   // Service description.
 Define CS_NSSM_ImagePathText        for "ImagePath"     // Path to the service executable.
 Define CS_NSSM_ObjectNameText       for "ObjectName"    // User account which runs the service.
+// How NSSM stops the program (see cDFService in DFService.pkg). Skip 1 = no Ctrl+C: a DataFlex program has
+// no console to receive it, so that step only cost 1.5 seconds. The window step (WM_CLOSE) then waits up to
+// CI_NSSM_StopWaitMilliSeconds for the program's OnStop to finish, instead of 1.5 seconds.
+Define CS_NSSM_AppStopMethodSkip    for "AppStopMethodSkip"
+Define CS_NSSM_AppStopMethodWindow  for "AppStopMethodWindow"
+Define CI_NSSM_StopWaitMilliSeconds for 10000
 Define CS_NSSM_TypeText             for "Type"          // Service type.
 Define CS_NSSM_AppPriority          for "AppPriority"   // The priority class of the managed application.
 Define CS_NSSM_ServiceAuto_Start    for "SERVICE_AUTO_START"    // Automatic startup at boot.

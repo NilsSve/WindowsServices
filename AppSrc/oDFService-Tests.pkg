@@ -1,0 +1,90 @@
+// oDFService-Tests.pkg - how a DataFlex service learns that it should stop.
+//
+// NSSM stops a service by posting WM_CLOSE to the program's windows and WM_QUIT to its threads.
+// DFServiceWaitForStopMessage (DFService.pkg) must wake up for those two and answer True, wait the full
+// time when nothing comes, and handle any other message as a normal message loop would.
+//
+// The tests post the messages to this program's own thread, as thread messages, so no window and no
+// service is needed. Every test reads the queue empty again, so nothing it posted reaches the test runner.
+
+Use DFUnit\Fixturing\Fixture.pkg
+Use DFServiceWait.pkg
+
+External_Function DFServiceTest_PostThreadMessage "PostThreadMessageW" User32.dll ;
+    DWord idThread UInteger uMsg Longptr wParam Longptr lParam Returns Integer
+External_Function DFServiceTest_GetCurrentThreadId "GetCurrentThreadId" Kernel32.dll ;
+    Returns DWord
+
+Object oDFService_Tests is a cTestFixture
+    Set psTestFixtureName to "DFService - the wait that hears a stop request"
+
+    // Posts uMsg to this thread's own queue.
+    Procedure PostToSelf UInteger uMsg
+        Integer iOK
+        Move (DFServiceTest_PostThreadMessage(DFServiceTest_GetCurrentThreadId(), uMsg, 0, 0)) to iOK
+        Send Assert (iOK <> 0) "The message could be posted to this thread."
+    End_Procedure
+
+    // Empties the queue whatever a test left in it.
+    Procedure TearDown
+        Boolean bVoid
+        Move (DFServiceStopMessageInQueue()) to bVoid
+    End_Procedure
+
+    { Published=True }
+    Procedure Test_Empty_Queue_Is_No_Stop
+        Send AssertFalse (DFServiceStopMessageInQueue()) "Nothing in the queue: no stop request."
+    End_Procedure
+
+    // WM_QUIT is NSSM's second step.
+    { Published=True }
+    Procedure Test_WM_QUIT_Is_A_Stop
+        Send PostToSelf WM_QUIT
+        Send Assert (DFServiceStopMessageInQueue()) "WM_QUIT is a stop request."
+        Send AssertFalse (DFServiceStopMessageInQueue()) "It was taken out of the queue."
+    End_Procedure
+
+    // WM_CLOSE is NSSM's first step.
+    { Published=True }
+    Procedure Test_WM_CLOSE_Is_A_Stop
+        Send PostToSelf WM_CLOSE
+        Send Assert (DFServiceStopMessageInQueue()) "WM_CLOSE is a stop request."
+    End_Procedure
+
+    // Any other message is handled and taken out of the queue - and is no reason to stop.
+    { Published=True }
+    Procedure Test_Other_Message_Is_No_Stop
+        Send PostToSelf (WM_USER + 7)
+        Send AssertFalse (DFServiceStopMessageInQueue()) "WM_USER+7 is no stop request."
+        Send AssertFalse (DFServiceStopMessageInQueue()) "And it was taken out of the queue."
+    End_Procedure
+
+    // A stop request that arrives before the wait ends it at once, not after the full 5 seconds.
+    { Published=True }
+    Procedure Test_Wait_Ends_At_Once_On_A_Stop
+        BigInt biStart biElapsed
+        Boolean bStop
+
+        Send PostToSelf WM_QUIT
+        Move (DFService_GetTickCount64()) to biStart
+        Move (DFServiceWaitForStopMessage(5000)) to bStop
+        Move (DFService_GetTickCount64() - biStart) to biElapsed
+        Send Assert bStop "The wait answered True for the stop request."
+        Send Assert (biElapsed < 1000) ("The wait ended at once, not after 5 seconds (took" * String(biElapsed) * "ms).")
+    End_Procedure
+
+    // Without a stop request the wait takes its full time - also when other messages arrive.
+    { Published=True }
+    Procedure Test_Wait_Takes_Its_Time_Without_A_Stop
+        BigInt biStart biElapsed
+        Boolean bStop
+
+        Send PostToSelf (WM_USER + 7)
+        Move (DFService_GetTickCount64()) to biStart
+        Move (DFServiceWaitForStopMessage(300)) to bStop
+        Move (DFService_GetTickCount64() - biStart) to biElapsed
+        Send AssertFalse bStop "No stop request: the wait answered False."
+        Send Assert (biElapsed >= 250) ("The wait took its time (took" * String(biElapsed) * "ms of 300).")
+    End_Procedure
+
+End_Object

@@ -16,5 +16,6 @@ Object oWorkspace_Tests is a cTestFixture
 
     // *** Test files below - one Use line per subject: ***
     Use oWindowsServiceFunctions-Tests.pkg
+    Use oDFService-Tests.pkg
 
 End_Object

@@ -414,7 +414,7 @@ Object oMain is a Panel
                     Set psCaption to CS_WSUOnlineHelpCaption
                     Set psImage to "ActionHelpInternet.ico"
                     Procedure OnExecute Variant vCommandBarControl
-                        Runprogram Shell Background "https://www.rdctools.com/HTMLHelpWindowsServices/DataFlex_Windows_Services_Manager.html"
+                        Runprogram Shell Background "https://nilssve.github.io/WindowsServices/"
                     End_Procedure
 
                 End_Object

@@ -1,0 +1,99 @@
+//************************************************************************
+// DFServiceWait.pkg - the wait of a DataFlex service program, which hears a stop request.
+// Used by DFService.pkg (cDFService). A package of its own so the unit tests can use it without
+// the service application class.
+//************************************************************************
+
+Use Winuser.pkg  // WM_CLOSE, WM_QUIT
+
+//************************************************************************
+// *** A wait that listens: how a service learns that it should stop ***
+//
+// NSSM (the helper that runs the program as a service) stops a program that has a window by posting
+// WM_CLOSE to its windows, then WM_QUIT to its threads, and waits a little after each. A program that
+// is still running after that is killed. The old wait was a plain Sleep: it never read the message
+// queue, so it never saw either message, and every stop of a service ended in a kill - in the middle of
+// whatever OnProcess was doing.
+//
+// DFServiceWaitForStopMessage waits like Sleep did, but wakes up as soon as a message arrives, reads the
+// queue, and answers True when WM_CLOSE or WM_QUIT was among the messages. Every other message is
+// handled as a normal message loop would. Both functions are global so the unit tests can call them
+// without a service object.
+//************************************************************************
+
+#IFNDEF CI_DFServiceQS_ALLINPUT
+    Define CI_DFServiceQS_ALLINPUT for |CI$04FF  // QS_ALLINPUT: wake up for any message
+#ENDIF
+#IFNDEF CI_DFServicePM_REMOVE
+    Define CI_DFServicePM_REMOVE   for 1         // PM_REMOVE
+#ENDIF
+
+// The Windows MSG structure. DataFlex packs structs, so the 64-bit build spells out the padding that
+// the C compiler would add after the 4-byte message number.
+Struct tDFServiceMsg
+    Handle   hWnd
+    UInteger uMessage
+    #IFDEF IS$WIN64
+    UInteger uPadding
+    #ENDIF
+    Longptr  wParam
+    Longptr  lParam
+    UInteger uTime
+    Integer  iPtX
+    Integer  iPtY
+    UInteger uPrivate
+End_Struct
+
+External_Function DFService_MsgWaitForMultipleObjects "MsgWaitForMultipleObjects" User32.dll ;
+    DWord nCount Pointer pHandles Boolean fWaitAll DWord dwMilliseconds DWord dwWakeMask Returns DWord
+External_Function DFService_PeekMessage "PeekMessageW" User32.dll ;
+    Pointer lpMsg Handle hWnd UInteger wMsgFilterMin UInteger wMsgFilterMax UInteger wRemoveMsg Returns Integer
+External_Function DFService_TranslateMessage "TranslateMessage" User32.dll ;
+    Pointer lpMsg Returns Integer
+External_Function DFService_DispatchMessage "DispatchMessageW" User32.dll ;
+    Pointer lpMsg Returns Longptr
+External_Function DFService_GetTickCount64 "GetTickCount64" Kernel32.dll ;
+    Returns BigInt
+
+// Reads every message in the queue without waiting. Answers True when WM_CLOSE or WM_QUIT was among
+// them; those two are not handed on (dispatching WM_CLOSE would close a window, not stop the service).
+Function DFServiceStopMessageInQueue Global Returns Boolean
+    tDFServiceMsg Msg
+    Boolean bStop
+    Integer iVoid
+    Longptr lVoid
+
+    Move False to bStop
+    While (DFService_PeekMessage(AddressOf(Msg), 0, 0, 0, CI_DFServicePM_REMOVE) <> 0)
+        If (Msg.uMessage = WM_QUIT or Msg.uMessage = WM_CLOSE) Begin
+            Move True to bStop
+        End
+        Else Begin
+            Move (DFService_TranslateMessage(AddressOf(Msg))) to iVoid
+            Move (DFService_DispatchMessage(AddressOf(Msg)))  to lVoid
+        End
+    Loop
+    Function_Return bStop
+End_Function
+
+// Waits iMilliSeconds, like Sleep, but answers True at once when a stop message arrives meanwhile.
+// Answers False when the time ran out without one.
+Function DFServiceWaitForStopMessage Global Integer iMilliSeconds Returns Boolean
+    BigInt biStart biElapsed
+    Integer iLeft
+    DWord dwVoid
+
+    Move (DFService_GetTickCount64()) to biStart
+    Repeat
+        If (DFServiceStopMessageInQueue()) Begin
+            Function_Return True
+        End
+        Move (DFService_GetTickCount64() - biStart) to biElapsed
+        Move (iMilliSeconds - biElapsed) to iLeft
+        If (iLeft <= 0) Begin
+            Function_Return False
+        End
+        // Sleeps until a message arrives or the time is up, whichever comes first.
+        Move (DFService_MsgWaitForMultipleObjects(0, 0, False, iLeft, CI_DFServiceQS_ALLINPUT)) to dwVoid
+    Until (False)
+End_Function
