@@ -43,6 +43,42 @@ End_Object
 - **The log** (`Programs\<program>_Logfile.txt`) ends with "Stop requested", "OnStop done - the service
   stopped cleanly" and "Exit_Application Service exited" after a clean stop.
 
+## Starting after the database
+
+A service that starts when Windows starts can start before the database server it works with - SQL Server,
+say - and its first `OnProcess` then fails to connect. Two settings deal with that, one in Windows and one in
+the program:
+
+- **"Start After" in the Services Manager.** The names of the Windows services that must be running before
+  this one, usually the database server: `MSSQLSERVER` for SQL Server's default instance,
+  `MSSQL$SQLEXPRESS` for a named instance. Press **F4** for a list of the database servers on the computer;
+  any service name can be typed, several separated by a space. The Services Manager passes them to NSSM's
+  `DependOnService` setting when it creates the service, so Windows starts the database service first - and
+  does not start this service if the database service fails. For a service that already exists, remove it
+  and create it again (or set the dependency on the "Dependencies" page of the **Edit** dialog).
+- **`OnCheckDatabase` in the service program.** A started SQL Server service is not always a database that
+  answers yet. Before the first `OnProcess`, `DoProcess` asks `OnCheckDatabase`, and keeps asking every
+  `piDatabaseCheckSeconds` (5) for at most `piDatabaseWaitSeconds` (120), until it answers True. If the
+  database never answers, the program logs it and ends, and NSSM starts it again. A program without its own
+  `OnCheckDatabase` starts as before: the default answers True.
+
+```
+Object oMyService is a cDFService
+    Set piDatabaseWaitSeconds to 120
+
+    Function OnCheckDatabase Returns Boolean
+        // log in to the database server here, open a table - and answer whether it worked
+    End_Function
+End_Object
+```
+
+Open the tables in `OnCheckDatabase` or `OnProcess`, not when the object is created: at boot the server may
+not be ready at that point yet. The log then shows "The database does not answer yet - waiting up to 120
+seconds" and, once it does, "The database answers - the service starts".
+
+The "Start After" setting is a new column, `DependOnService`, in the Services Manager's WinService table.
+A table from an older version gets the column when the Services Manager starts; its records are kept.
+
 ## Setup after cloning
 
 **DataFlex 26:** open **`WindowsServices.sws`** in the DataFlex 26 Studio. Its libraries (RDCToolsLib,
@@ -74,8 +110,12 @@ The database tables ship directly in `Data\`, so the workspace runs out of the b
 workspace `setup.bat` provides `Libraries\DFUnit`). The
 tests are in `AppSrc\o<Subject>-Tests.pkg`, one file per subject, and `AppSrc\oUnit_Tests.pkg` lists them. The
 first file covers the parts of `cWindowsServiceFunctions` that touch no Windows service: `ProperCase`, the
-startup types `nssm.exe` reports put in words, and `ApplicationPath`. `oDFService-Tests.pkg` covers the wait
-of a service program (`DFServiceWait.pkg`): WM_CLOSE and WM_QUIT end it at once, other messages do not.
+startup types `nssm.exe` reports put in words, `ApplicationPath`, and the "Start After" names (the list
+passed to NSSM, and which services count as database servers). `oDFService-Tests.pkg` covers the waits of a
+service program (`DFServiceWait.pkg`): WM_CLOSE and WM_QUIT end them at once, other messages do not, and the
+wait for the database ends when it answers, when the time is up, or on a stop request.
+`oWinServiceTableUpgrade-Tests.pkg` adds the `DependOnService` column to a copy of the old 7-column table
+(`AppSrc\TestData\WinService7\`) in a folder under `%TEMP%`.
 
 Like the programs, the test program is 32-bit. It needs `Programs\nssm.exe` to compile, as
 `WindowsServicesUtil.src` does. Compile `UnitTests.src` in the Studio and run it, or run

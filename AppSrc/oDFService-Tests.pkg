@@ -1,4 +1,4 @@
-// oDFService-Tests.pkg - how a DataFlex service learns that it should stop.
+// oDFService-Tests.pkg - how a DataFlex service learns that it should stop, and how it waits for its database.
 //
 // NSSM stops a service by posting WM_CLOSE to the program's windows and WM_QUIT to its threads.
 // DFServiceWaitForStopMessage (DFService.pkg) must wake up for those two and answer True, wait the full
@@ -85,6 +85,100 @@ Object oDFService_Tests is a cTestFixture
         Move (DFService_GetTickCount64() - biStart) to biElapsed
         Send AssertFalse bStop "No stop request: the wait answered False."
         Send Assert (biElapsed >= 250) ("The wait took its time (took" * String(biElapsed) * "ms of 300).")
+    End_Procedure
+
+    // *** Waiting for the database (DFServiceWaitForDatabase) ***
+
+    // A stand-in for a service's OnCheckDatabase: answers True from call number piReadyOnCall on
+    // (0 = never), and counts the calls.
+    Object oFakeDatabase is a cObject
+        Property Integer piCalls 0
+        Property Integer piReadyOnCall 0
+
+        Function IsReady Returns Boolean
+            Integer iCalls iReadyOnCall
+            Set piCalls to (piCalls(Self) + 1)
+            Get piCalls       to iCalls
+            Get piReadyOnCall to iReadyOnCall
+            Function_Return (iReadyOnCall > 0 and iCalls >= iReadyOnCall)
+        End_Function
+    End_Object
+
+    Procedure ResetFakeDatabase Integer iReadyOnCall
+        Set piCalls       of oFakeDatabase to 0
+        Set piReadyOnCall of oFakeDatabase to iReadyOnCall
+    End_Procedure
+
+    // A database that answers at once: no wait at all (this is also how a service without its own
+    // OnCheckDatabase starts - the default answers True).
+    { Published=True }
+    Procedure Test_Database_Ready_At_Once
+        BigInt biStart biElapsed
+        Integer iResult
+
+        Send ResetFakeDatabase 1
+        Move (DFService_GetTickCount64()) to biStart
+        Move (DFServiceWaitForDatabase(oFakeDatabase, (RefFunc(IsReady)), 5000, 1000)) to iResult
+        Move (DFService_GetTickCount64() - biStart) to biElapsed
+        Send AssertIAreEqual CI_DFServiceDatabaseReady iResult "Ready."
+        Send AssertIAreEqual 1 (piCalls(oFakeDatabase)) "Asked once."
+        Send Assert (biElapsed < 500) ("No wait (took" * String(biElapsed) * "ms).")
+    End_Procedure
+
+    // A database that answers on the third check: two waits of the check interval.
+    { Published=True }
+    Procedure Test_Database_Ready_After_Waiting
+        BigInt biStart biElapsed
+        Integer iResult
+
+        Send ResetFakeDatabase 3
+        Move (DFService_GetTickCount64()) to biStart
+        Move (DFServiceWaitForDatabase(oFakeDatabase, (RefFunc(IsReady)), 5000, 50)) to iResult
+        Move (DFService_GetTickCount64() - biStart) to biElapsed
+        Send AssertIAreEqual CI_DFServiceDatabaseReady iResult "Ready."
+        Send AssertIAreEqual 3 (piCalls(oFakeDatabase)) "Asked three times."
+        Send Assert (biElapsed >= 80 and biElapsed < 2000) ("Waited twice the check interval (took" * String(biElapsed) * "ms).")
+    End_Procedure
+
+    // A database that never answers: the wait ends when the time is up.
+    { Published=True }
+    Procedure Test_Database_Never_Ready_Times_Out
+        BigInt biStart biElapsed
+        Integer iResult
+
+        Send ResetFakeDatabase 0
+        Move (DFService_GetTickCount64()) to biStart
+        Move (DFServiceWaitForDatabase(oFakeDatabase, (RefFunc(IsReady)), 300, 50)) to iResult
+        Move (DFService_GetTickCount64() - biStart) to biElapsed
+        Send AssertIAreEqual CI_DFServiceDatabaseTimeOut iResult "Timed out."
+        Send Assert (piCalls(oFakeDatabase) > 2) ("Asked several times (" + String(piCalls(oFakeDatabase)) + ").")
+        Send Assert (biElapsed >= 250 and biElapsed < 2000) ("Took the wait time (took" * String(biElapsed) * "ms of 300).")
+    End_Procedure
+
+    // Windows stops the service while it waits for the database: the wait ends at once.
+    { Published=True }
+    Procedure Test_Stop_While_Waiting_For_The_Database
+        BigInt biStart biElapsed
+        Integer iResult
+
+        Send ResetFakeDatabase 0
+        Send PostToSelf WM_QUIT
+        Move (DFService_GetTickCount64()) to biStart
+        Move (DFServiceWaitForDatabase(oFakeDatabase, (RefFunc(IsReady)), 5000, 1000)) to iResult
+        Move (DFService_GetTickCount64() - biStart) to biElapsed
+        Send AssertIAreEqual CI_DFServiceDatabaseStop iResult "Stop requested."
+        Send Assert (biElapsed < 1000) ("Ended at once (took" * String(biElapsed) * "ms).")
+    End_Procedure
+
+    // piDatabaseWaitSeconds 0: ask once, do not wait.
+    { Published=True }
+    Procedure Test_No_Wait_Time_Asks_Once
+        Integer iResult
+
+        Send ResetFakeDatabase 0
+        Move (DFServiceWaitForDatabase(oFakeDatabase, (RefFunc(IsReady)), 0, 1000)) to iResult
+        Send AssertIAreEqual CI_DFServiceDatabaseTimeOut iResult "Not ready, and no time to wait."
+        Send AssertIAreEqual 1 (piCalls(oFakeDatabase)) "Asked once."
     End_Procedure
 
 End_Object

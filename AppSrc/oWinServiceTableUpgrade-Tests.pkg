@@ -1,0 +1,128 @@
+﻿// oWinServiceTableUpgrade-Tests.pkg - the WinService table gets its 8th column, DependOnService.
+//
+// A WinService table from an older version has 7 columns. WinServiceAddDependOnServiceColumn
+// (WinServiceTableUpgrade.pkg) must add the column once, keep the records, and leave a table that has
+// the column alone.
+//
+// The tests work on a copy of the old 7-column baseline (AppSrc\TestData\WinService7\) in a folder under
+// %TEMP%, opened by its path into a table number the filelist does not use - never on the Data folder.
+
+Use DFUnit\Fixturing\Fixture.pkg
+Use vWin32fh.pkg
+Use WinServiceTableUpgrade.pkg
+
+Define CI_WinServiceTestTable for 250
+
+Object oWinServiceTableUpgrade_Tests is a cTestFixture
+    Set psTestFixtureName to "WinService table - the DependOnService column"
+
+    Property String psTestFolder ""
+
+    // The four files of the old baseline, copied to an empty folder under %TEMP%.
+    Procedure Setup
+        String sSource sFolder sFile
+        Integer iVoid iCount
+        String[] sFiles
+
+        Move "winservice.dat" to sFiles[0]
+        Move "winservice.hdr" to sFiles[1]
+        Move "winservice.k1"  to sFiles[2]
+        Move "winservice.tag" to sFiles[3]
+
+        Get GetApplicationPath of ghoApplication to sSource
+        Get vFolderFormat sSource to sSource
+        Move (sSource + "..\AppSrc\TestData\WinService7\") to sSource
+
+        Get vGetTempPath to sFolder
+        Get vFolderFormat sFolder to sFolder
+        Move (sFolder + "WinServiceUpgradeTest\") to sFolder
+        Move (vCreateDirectory(sFolder)) to iVoid
+        For iCount from 0 to 3
+            Move (sFolder + sFiles[iCount]) to sFile
+            If (vFilePathExists(sFile)) Begin
+                Move (vDeleteFile(sFile)) to iVoid
+            End
+            Move (vCopyFile(sSource + sFiles[iCount], sFile)) to iVoid
+        Loop
+        Set psTestFolder to sFolder
+    End_Procedure
+
+    Procedure TearDown
+        Close CI_WinServiceTestTable
+    End_Procedure
+
+    // Opens the test copy exclusively, as the Services Manager does before the restructure.
+    Function OpenTestTable Returns Boolean
+        String sFolder
+        Boolean bOpened
+
+        Get psTestFolder to sFolder
+        Open (sFolder + "winservice") as CI_WinServiceTestTable Mode DF_EXCLUSIVE
+        Get_Attribute DF_FILE_OPENED of CI_WinServiceTestTable to bOpened
+        Function_Return bOpened
+    End_Function
+
+    // The Services Manager finds the table it upgrades by its root name in the filelist. This program uses the
+    // workspace's filelist (Data\Filelist.cfg), which has the WinService table.
+    { Published=True }
+    Procedure Test_Table_Is_Found_In_The_Filelist
+        Handle hTable
+        String sRootName
+        Move (WinServiceTableNumber()) to hTable
+        Send Assert (hTable > 0) "The WinService table is in the filelist."
+        Get_Attribute DF_FILE_ROOT_NAME of hTable to sRootName
+        Send Assert (Lowercase(sRootName) contains CS_WinServiceTableRootName) ("Its root name is WinService: " + sRootName)
+    End_Procedure
+
+    { Published=True }
+    Procedure Test_Old_Table_Has_No_Column
+        Integer iFields
+        Send Assert (OpenTestTable(Self)) "The test copy of the old table opens."
+        Get_Attribute DF_FILE_NUMBER_FIELDS of CI_WinServiceTestTable to iFields
+        Send AssertIAreEqual 7 iFields "The old table has 7 columns."
+        Send AssertFalse (WinServiceTableHasColumn(CI_WinServiceTestTable, CS_WinServiceDependOnColumn)) "The old table has no DependOnService column."
+    End_Procedure
+
+    { Published=True }
+    Procedure Test_Column_Is_Added_And_Records_Kept
+        Integer iFields iRetval iLength
+        BigInt iRecordsBefore iRecordsAfter
+        String sName
+        Boolean bOpened
+
+        Send Assert (OpenTestTable(Self)) "The test copy of the old table opens."
+        Get_Attribute DF_FILE_RECORDS_USED of CI_WinServiceTestTable to iRecordsBefore
+
+        Move (WinServiceAddDependOnServiceColumn(CI_WinServiceTestTable, psTestFolder(Self))) to iRetval
+        Send AssertIAreEqual 1 iRetval "The column was added (1)."
+        Get_Attribute DF_FILE_OPENED of CI_WinServiceTestTable to bOpened
+        Send AssertFalse bOpened "Structure_End closed the table."
+
+        Close CI_WinServiceTestTable
+        Send Assert (OpenTestTable(Self)) "The restructured table opens again."
+        Get_Attribute DF_FILE_NUMBER_FIELDS of CI_WinServiceTestTable to iFields
+        Send AssertIAreEqual 8 iFields "The table has 8 columns."
+        Get_Attribute DF_FIELD_NAME   of CI_WinServiceTestTable 8 to sName
+        Send AssertSAreEqual (Uppercase(CS_WinServiceDependOnColumn)) (Uppercase(sName)) "Column 8 is DependOnService."
+        Get_Attribute DF_FIELD_LENGTH of CI_WinServiceTestTable 8 to iLength
+        Send AssertIAreEqual CI_WinServiceDependOnLength iLength "DependOnService holds 255 characters."
+        Get_Attribute DF_FILE_RECORDS_USED of CI_WinServiceTestTable to iRecordsAfter
+        Send AssertBIAreEqual iRecordsBefore iRecordsAfter "The records are kept."
+    End_Procedure
+
+    // The Services Manager calls it at every start: a table that has the column is left as it is.
+    { Published=True }
+    Procedure Test_Second_Call_Changes_Nothing
+        Integer iRetval iFields
+
+        Send Assert (OpenTestTable(Self)) "The test copy of the old table opens."
+        Move (WinServiceAddDependOnServiceColumn(CI_WinServiceTestTable, psTestFolder(Self))) to iRetval
+        Close CI_WinServiceTestTable
+        Send Assert (OpenTestTable(Self)) "The restructured table opens again."
+        Move (WinServiceAddDependOnServiceColumn(CI_WinServiceTestTable, psTestFolder(Self))) to iRetval
+        Send AssertIAreEqual 0 iRetval "The second call finds the column (0)."
+        Get_Attribute DF_FILE_NUMBER_FIELDS of CI_WinServiceTestTable to iFields
+        Send AssertIAreEqual 8 iFields "Still 8 columns."
+    End_Procedure
+
+End_Object

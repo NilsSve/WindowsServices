@@ -1,0 +1,79 @@
+﻿// WinServiceTableUpgrade.pkg
+//
+// The WinService table got an 8th column, DependOnService: the Windows services that must be started
+// before the service (NSSM's DependOnService setting - for example the SQL Server service a DataFlex
+// service program connects to).
+//
+// A WinService table that an older version of the Services Manager unfolded, or that was copied from an
+// older version, has 7 columns. The Services Manager calls WinServiceAddDependOnServiceColumn at startup,
+// before any view opens the table, so such a table gets the column and keeps its records.
+//
+// Kept in a package of its own, with no user interface, so the unit tests can run it on a copy of an old table.
+
+Define CS_WinServiceTableRootName   for "winservice"
+Define CS_WinServiceDependOnColumn  for "DependOnService"
+Define CI_WinServiceDependOnLength  for 255
+
+// The number the WinService table has in the open filelist, by its root name; 0 if the filelist has no such table.
+Function WinServiceTableNumber Global Returns Handle
+    Handle hTable
+    String sRootName
+
+    Move 0 to hTable
+    Repeat
+        Get_Attribute DF_FILE_NEXT_USED of hTable to hTable
+        If (hTable > 0) Begin
+            Get_Attribute DF_FILE_ROOT_NAME of hTable to sRootName
+            Move (Lowercase(Trim(sRootName))) to sRootName
+            // The root name may hold a driver prefix or a path: compare the last part only.
+            If (sRootName = CS_WinServiceTableRootName or sRootName contains ("\" + CS_WinServiceTableRootName)) Begin
+                Function_Return hTable
+            End
+        End
+    Until (hTable = 0)
+
+    Function_Return 0
+End_Function
+
+// True if the open table hTable has a column named sColumn (not case-sensitive).
+Function WinServiceTableHasColumn Global Handle hTable String sColumn Returns Boolean
+    Integer iFields iColumn
+    String sName
+
+    Get_Attribute DF_FILE_NUMBER_FIELDS of hTable to iFields
+    For iColumn from 1 to iFields
+        Get_Attribute DF_FIELD_NAME of hTable iColumn to sName
+        If (Uppercase(Trim(sName)) = Uppercase(sColumn)) Begin
+            Function_Return True
+        End
+    Loop
+
+    Function_Return False
+End_Function
+
+// Adds the DependOnService column to the WinService table hTable, which the caller has opened (exclusively,
+// as a restructure needs it). sWorkFolder is the folder the restructure writes its work files in: the data
+// folder. (Structure_End's "." would be the current folder, which need not be the data folder.)
+// Returns 1 if the column was added, 0 if the table has it already, -1 if the restructure failed.
+// After a restructure the table is closed (Structure_End closes it); after 0 it is left open.
+Function WinServiceAddDependOnServiceColumn Global Handle hTable String sWorkFolder Returns Integer
+    Integer iColumn
+    Boolean bHasColumn
+
+    Move (WinServiceTableHasColumn(hTable, CS_WinServiceDependOnColumn)) to bHasColumn
+    If (bHasColumn = True) Begin
+        Function_Return 0
+    End
+
+    Move False to Err
+    Structure_Start hTable
+        Move 0 to iColumn
+        Create_Field hTable At iColumn
+        Set_Attribute DF_FIELD_NAME   of hTable iColumn to CS_WinServiceDependOnColumn
+        Set_Attribute DF_FIELD_TYPE   of hTable iColumn to DF_ASCII
+        Set_Attribute DF_FIELD_LENGTH of hTable iColumn to CI_WinServiceDependOnLength
+    Structure_End hTable DF_STRUCTEND_OPT_NONE sWorkFolder
+
+    // Structure_End closes the table: the caller opens it again to use it.
+    Function_Return (If(Err, -1, 1))
+End_Function

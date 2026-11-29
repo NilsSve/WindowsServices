@@ -6,7 +6,9 @@
 // Author......: Allan Kim Eriksen
 // Version     : 2019.1
 // Created.....: 18/9 2003
-// Last updated: 29/11 2026 The service stops cleanly: the wait between two OnProcess calls hears NSSM's
+// Last updated: 29/11 2026 Before the first OnProcess, DoProcess waits for the database: it asks the new
+//               OnCheckDatabase event until it answers True or piDatabaseWaitSeconds have passed.
+//               29/11 2026 The service stops cleanly: the wait between two OnProcess calls hears NSSM's
 //               WM_CLOSE/WM_QUIT (DFServiceWait.pkg), DoProcess then sends the new OnStop event and
 //               ends the program. cDFService is a cObject again: as a dbAppView_ it asked for a client
 //               area the service program does not have (error 98, MSG_ADD_MDI_DIALOG) and hung there.
@@ -84,6 +86,15 @@ Class cDFService is a cObject
         // ServiceStopRequested between batches and return early.
         Property Boolean pbStopRequested False
 
+        // Before the first OnProcess, DoProcess asks OnCheckDatabase whether the database can be used, and
+        // keeps asking every piDatabaseCheckSeconds for at most piDatabaseWaitSeconds. When the time runs
+        // out, the program logs it and ends; NSSM then starts it again. 0 = ask once, do not wait.
+        Property Integer piDatabaseWaitSeconds  120
+        Property Integer piDatabaseCheckSeconds 5
+
+        // Private: the number of times OnCheckDatabase answered False while DoProcess waited.
+        Property Integer private.piDatabaseNotReady 0
+
         Send DoOpenWorkspace of ghoApplication "Config.ws"
     End_Procedure
 
@@ -104,6 +115,55 @@ Class cDFService is a cObject
     // kills it.
     Procedure OnStop
     End_Procedure
+
+    // *** Database check event ***
+    // Answer True when the database the program works with can be used: log in to the server, open a
+    // table. Sent before the first OnProcess - every piDatabaseCheckSeconds until it answers True or
+    // piDatabaseWaitSeconds have passed. A service that starts at boot can start before SQL Server is
+    // ready; this is where it waits. The default answers True, so a program without its own check starts
+    // as before. See DFServiceProgram1.src for an example.
+    Function OnCheckDatabase Returns Boolean
+        Function_Return True
+    End_Function
+
+    // Asks OnCheckDatabase and logs the first "not yet" - DFServiceWaitForDatabase calls this.
+    { Visibility=Private }
+    Function CheckDatabaseAndLog Returns Boolean
+        Boolean bReady
+        Integer iNotReady
+
+        Get OnCheckDatabase to bReady
+        If (bReady = False) Begin
+            Get private.piDatabaseNotReady to iNotReady
+            If (iNotReady = 0) Begin
+                Send LogMessage ("The database does not answer yet - waiting up to" * String(piDatabaseWaitSeconds(Self)) * "seconds.")
+            End
+            Set private.piDatabaseNotReady to (iNotReady + 1)
+        End
+        Function_Return bReady
+    End_Function
+
+    // Waits for the database before the first OnProcess (see OnCheckDatabase). Answers True when the
+    // service can go on: the database answers, or a stop request came (pbStopRequested is then True).
+    // Answers False when the database did not answer in time.
+    { Visibility=Private }
+    Function WaitForDatabase Returns Boolean
+        Integer iResult
+
+        Set private.piDatabaseNotReady to 0
+        Move (DFServiceWaitForDatabase(Self, (RefFunc(CheckDatabaseAndLog)), (piDatabaseWaitSeconds(Self) * 1000), (piDatabaseCheckSeconds(Self) * 1000))) to iResult
+        If (iResult = CI_DFServiceDatabaseStop) Begin
+            Set pbStopRequested to True
+            Function_Return True
+        End
+        If (iResult = CI_DFServiceDatabaseTimeOut) Begin
+            Function_Return False
+        End
+        If (private.piDatabaseNotReady(Self) > 0) Begin
+            Send LogMessage "The database answers - the service starts."
+        End
+        Function_Return True
+    End_Function
 
     // Answers True when the service has been asked to stop. Reads the message queue without waiting, so a
     // long OnProcess can call it between batches:
@@ -133,6 +193,14 @@ Class cDFService is a cObject
         Integer iSleep
 
         Send LogMessage "DoProcess called"
+
+        // A service that starts at boot may start before its database server is ready.
+        If (WaitForDatabase(Self) = False) Begin
+            Send LogMessage ("The database did not answer within" * String(piDatabaseWaitSeconds(Self)) * "seconds. The program ends; NSSM starts it again.")
+            Send Exit_Application
+            Procedure_Return
+        End
+
         // Runs until Windows asks the service to stop (see DFServiceWaitForStopMessage above).
         While (pbStopRequested(Self) = False)
             Send OnPreProcess

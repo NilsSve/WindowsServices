@@ -1,5 +1,5 @@
 // oWindowsServiceFunctions-Tests.pkg - the parts of cWindowsServiceFunctions that touch no Windows service:
-// ProperCase, the startup type NSSM reports put in words, and ApplicationPath.
+// ProperCase, the startup type NSSM reports put in words, ApplicationPath, and the "Start After" name list.
 //
 // Nothing here creates, starts or queries a service, and nothing writes nssm.exe beside the program
 // (CheckServiceParameters would). The package embeds Programs\nssm.exe when it compiles, so the file must be
@@ -28,6 +28,29 @@ Object oWindowsServiceFunctions_Tests is a cTestFixture
         Send AssertSAreEqual CS_WSUStartupStateInfo3 (TranslateServiceStartupState(ghoWindowsServiceFunctions, CS_NSSM_ServiceDemand_Start))  "Manual."
         Send AssertSAreEqual CS_WSUStartupStateInfo4 (TranslateServiceStartupState(ghoWindowsServiceFunctions, CS_NSSM_ServiceDisabled))      "Disabled."
         Send AssertSAreEqual ""                      (TranslateServiceStartupState(ghoWindowsServiceFunctions, "SERVICE_SOMETHING_ELSE"))     "Not a startup type."
+    End_Procedure
+
+    // "Start After": names separated by spaces, commas or semicolons, each in double quotes for nssm.exe.
+    { Published=True }
+    Procedure Test_NSSMDependOnServiceList
+        Send AssertSAreEqual '"MSSQLSERVER"'                     (NSSMDependOnServiceList(ghoWindowsServiceFunctions, "MSSQLSERVER"))                "One name."
+        Send AssertSAreEqual '"MSSQL$SQLEXPRESS"'                (NSSMDependOnServiceList(ghoWindowsServiceFunctions, "  MSSQL$SQLEXPRESS  "))       "A named instance, spaces around it."
+        Send AssertSAreEqual '"MSSQLSERVER" "Tcpip" "LanmanServer"' (NSSMDependOnServiceList(ghoWindowsServiceFunctions, "MSSQLSERVER, Tcpip;LanmanServer")) "Commas, semicolons and spaces."
+        Send AssertSAreEqual '"MSSQLSERVER"'                     (NSSMDependOnServiceList(ghoWindowsServiceFunctions, '"MSSQLSERVER"'))              "Quotes typed by the user are not doubled."
+        Send AssertSAreEqual ""                                  (NSSMDependOnServiceList(ghoWindowsServiceFunctions, "  , ; "))                     "No name: nothing to set."
+    End_Procedure
+
+    // The "Start After" pick list shows database servers only - not SQL Server's helper services.
+    { Published=True }
+    Procedure Test_IsDatabaseServiceName
+        Send Assert      (IsDatabaseServiceName(ghoWindowsServiceFunctions, "MSSQLSERVER"))            "SQL Server, default instance."
+        Send Assert      (IsDatabaseServiceName(ghoWindowsServiceFunctions, "mssql$sqlexpress"))       "SQL Server, a named instance (any case)."
+        Send Assert      (IsDatabaseServiceName(ghoWindowsServiceFunctions, "MySQL80"))                "MySQL."
+        Send Assert      (IsDatabaseServiceName(ghoWindowsServiceFunctions, "postgresql-x64-16"))      "PostgreSQL."
+        Send AssertFalse (IsDatabaseServiceName(ghoWindowsServiceFunctions, "MSSQLServerOLAPService")) "Analysis Services is not the database engine."
+        Send AssertFalse (IsDatabaseServiceName(ghoWindowsServiceFunctions, "SQLSERVERAGENT"))         "SQL Server Agent."
+        Send AssertFalse (IsDatabaseServiceName(ghoWindowsServiceFunctions, "SQLBrowser"))             "SQL Server Browser."
+        Send AssertFalse (IsDatabaseServiceName(ghoWindowsServiceFunctions, ""))                       "No name."
     End_Procedure
 
     // The folder of the running program, without the trailing backslash - where nssm.exe is put.

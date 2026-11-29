@@ -97,3 +97,54 @@ Function DFServiceWaitForStopMessage Global Integer iMilliSeconds Returns Boolea
         Move (DFService_MsgWaitForMultipleObjects(0, 0, False, iLeft, CI_DFServiceQS_ALLINPUT)) to dwVoid
     Until (False)
 End_Function
+
+//************************************************************************
+// *** Waiting for the database before the first OnProcess ***
+//
+// A service that starts at boot can start before the database server it works with (SQL Server, say)
+// is ready. Its first OnProcess then fails to connect. cDFService therefore asks OnCheckDatabase before
+// the first OnProcess, and keeps asking for a while. (The Services Manager's "Start After" setting -
+// NSSM's DependOnService - makes Windows start the database service first, but a started service is
+// not always a database that answers yet.)
+//************************************************************************
+
+Define CI_DFServiceDatabaseReady   for 1   // the check answered True
+Define CI_DFServiceDatabaseTimeOut for 0   // the time ran out without a True
+Define CI_DFServiceDatabaseStop    for -1  // the service was asked to stop while it waited
+
+// Asks the function iMessage of hoAsker (no parameters, Returns Boolean: True when the database can be
+// used) at once, then every iCheckMilliSeconds, until it answers True, iWaitMilliSeconds have passed, or
+// a stop request arrives (WM_CLOSE/WM_QUIT, see DFServiceWaitForStopMessage). With iWaitMilliSeconds 0
+// it asks once. Returns CI_DFServiceDatabaseReady, CI_DFServiceDatabaseTimeOut or CI_DFServiceDatabaseStop.
+Function DFServiceWaitForDatabase Global Handle hoAsker Integer iMessage Integer iWaitMilliSeconds Integer iCheckMilliSeconds Returns Integer
+    BigInt biStart biElapsed
+    Integer iSleep
+    Boolean bReady
+
+    Get iMessage of hoAsker to bReady
+    If (bReady = True) Begin
+        Function_Return CI_DFServiceDatabaseReady
+    End
+    If (iCheckMilliSeconds < 1) Begin
+        Move 1 to iCheckMilliSeconds
+    End
+
+    Move (DFService_GetTickCount64()) to biStart
+    Repeat
+        Move (DFService_GetTickCount64() - biStart) to biElapsed
+        If (biElapsed >= iWaitMilliSeconds) Begin
+            Function_Return CI_DFServiceDatabaseTimeOut
+        End
+        Move iCheckMilliSeconds to iSleep
+        If (iSleep > (iWaitMilliSeconds - biElapsed)) Begin
+            Move (iWaitMilliSeconds - biElapsed) to iSleep
+        End
+        If (DFServiceWaitForStopMessage(iSleep)) Begin
+            Function_Return CI_DFServiceDatabaseStop
+        End
+        Get iMessage of hoAsker to bReady
+        If (bReady = True) Begin
+            Function_Return CI_DFServiceDatabaseReady
+        End
+    Until (False)
+End_Function

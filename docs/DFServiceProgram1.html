@@ -211,12 +211,27 @@
 <p class="rvps3"><span class="rvts8">&nbsp; &nbsp; End_Procedure</span></p>
 <p class="rvps3"><span class="rvts8">End_Object</span></p>
 <p class="rvps3"><span class="rvts8"><br/></span></p>
-<p class="rvps3"><span class="rvts14">All you need to do is to put your code that should be run as a Windows Service inside the </span><span class="rvts22">OnProcess</span><span class="rvts14"> event and compile the program.</span><span class="rvts8">&nbsp;</span></p>
+<p class="rvps3"><span class="rvts14">All you need to do is to put your code that should be run as a Windows Service inside the OnProcess event and compile the program.</span></p>
 <p class="rvps3"><span class="rvts8"><br/></span></p>
 <h3 class="rvps8"><span class="rvts0"><span class="rvts21">How a service stops</span></span></h3>
 <p class="rvps3"><a class="rvts15" href="AboutNSSM.html">NSSM</a><span class="rvts8"> stops a program by posting WM_CLOSE to its windows and WM_QUIT to its threads. The wait between two OnProcess calls wakes up for those messages: the loop ends, </span><span class="rvts14">OnStop</span><span class="rvts8"> runs once, and the program ends by itself. </span><span class="rvts14">ServiceStopRequested</span><span class="rvts8"> reads the message queue without waiting, so a long OnProcess can return early.</span></p>
 <p class="rvps3"><span class="rvts8"><br/></span></p>
 <p class="rvps3"><span class="rvts8">Keep OnStop short. The </span><a class="rvts15" href="Howitworks.html">Windows Services Manager Utility</a><span class="rvts8"> installs a service with the NSSM settings AppStopMethodSkip 1 and AppStopMethodWindow 10000, which give the program 10 seconds after the stop request before NSSM ends it by force. A service that was installed with an older version keeps NSSM's defaults (1.5 seconds) until it is removed and created again.</span></p>
+<p class="rvps3"><span class="rvts8"><br/></span></p>
+<h3 class="rvps8"><span class="rvts0"><span class="rvts21">Waiting for the database</span></span></h3>
+<p class="rvps3"><span class="rvts8">A service that starts when Windows starts can start before the database server it works with - SQL Server, say - and its first OnProcess then fails to connect. Before the first OnProcess, DoProcess therefore asks </span><span class="rvts14">OnCheckDatabase</span><span class="rvts8"> whether the database can be used. It asks again every piDatabaseCheckSeconds (default 5) for at most piDatabaseWaitSeconds (default 120), until OnCheckDatabase answers True. If the database never answers, the program logs it and ends, and NSSM starts it again. A stop request during the wait stops the program as usual.</span></p>
+<p class="rvps3"><span class="rvts8"><br/></span></p>
+<p class="rvps3"><span class="rvts8">Object oMyService is a cDFService</span></p>
+<p class="rvps3"><span class="rvts8">&nbsp; &nbsp; Set piDatabaseWaitSeconds to 120 &nbsp;// 0 = ask once, do not wait</span></p>
+<p class="rvps3"><span class="rvts8"><br/></span></p>
+<p class="rvps3"><span class="rvts8">&nbsp; &nbsp; Function OnCheckDatabase Returns Boolean</span></p>
+<p class="rvps3"><span class="rvts8">&nbsp; &nbsp; &nbsp; &nbsp; // log in to the database server, open a table - and answer whether it worked</span></p>
+<p class="rvps3"><span class="rvts8">&nbsp; &nbsp; End_Function</span></p>
+<p class="rvps3"><span class="rvts8">End_Object</span></p>
+<p class="rvps3"><span class="rvts8"><br/></span></p>
+<p class="rvps3"><span class="rvts8">A program without its own OnCheckDatabase starts as before: the default answers True. Open the tables in OnCheckDatabase or in OnProcess, not when the object is created - at boot, the server may not be ready at that point. The log shows "The database does not answer yet - waiting up to 120 seconds." and, when it does, "The database answers - the service starts."</span></p>
+<p class="rvps3"><span class="rvts8"><br/></span></p>
+<p class="rvps3"><span class="rvts8">The Start After setting of the </span><a class="rvts15" href="Howitworks.html">Windows Services Manager Utility</a><span class="rvts8"> is the other half: it makes Windows start the database service before this one.</span></p>
 <p class="rvps3"><span class="rvts8"><br/></span></p>
 <h3 class="rvps8"><span class="rvts0"><span class="rvts21">The log file</span></span></h3>
 <p class="rvps3"><span class="rvts8">Errors and messages are logged to a file in the folder where the program is started from, normally the workspace Programs folder. The name of the log is "program-name + _Logfile.txt", e.g. </span><span class="rvts16">DFServiceProgram1_Logfile.txt</span><span class="rvts8">. To log other things while the service is doing its work, send from the service object:</span></p>

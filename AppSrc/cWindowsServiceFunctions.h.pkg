@@ -58,6 +58,16 @@ Define CI_TasklistRunAsConsole      for 2
 
 Define CS_RegistryProfileImagePath  for "ProfileImagePath"
 Define CS_RegistryEnumUserPath      for "SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList" 
+
+// The installed Windows services, one subkey each, with the value "DisplayName".
+Define CS_RegistryServicesPath       for "SYSTEM\CurrentControlSet\Services"
+Define CS_RegistryDisplayName        for "DisplayName"
+// The services of database servers, for the "Start After" pick list (a help only: any service name can be
+// typed there). SQL Server's default instance has exactly this name (MSSQLServerOLAPService is Analysis
+// Services, not the database engine); the other names below are the START of a service name, separated
+// by "|": a named SQL Server instance (MSSQL$<instance>), MySQL, MariaDB, PostgreSQL, Oracle.
+Define CS_SQLServerDefaultService    for "MSSQLSERVER"
+Define CS_DatabaseServicePrefixes    for "MSSQL$|MySQL|MariaDB|postgresql|OracleService"
 Define CS_RegistryServiceInstalled  for "SYSTEM\CurrentControlSet\services"
 Define CS_RegistryParametersKey     for "Parameters"
 Define CS_RegistryApplicationKey    for "Application"
@@ -82,6 +92,9 @@ Define CS_NSSM_ObjectNameText       for "ObjectName"    // User account which ru
 // CI_NSSM_StopWaitMilliSeconds for the program's OnStop to finish, instead of 1.5 seconds.
 Define CS_NSSM_AppStopMethodSkip    for "AppStopMethodSkip"
 Define CS_NSSM_AppStopMethodWindow  for "AppStopMethodWindow"
+// The services that must be started before this one - for example the database server the program
+// connects to. Windows then starts them first, and does not start this service if one of them fails.
+Define CS_NSSM_DependOnService     for "DependOnService"
 Define CI_NSSM_StopWaitMilliSeconds for 10000
 Define CS_NSSM_TypeText             for "Type"          // Service type.
 Define CS_NSSM_AppPriority          for "AppPriority"   // The priority class of the managed application.
@@ -95,6 +108,14 @@ Define CS_ManifestExtension         for ".manifest"
     Define CI_FNull for |CI$0
 #ENDIF
 
+// One installed Windows service: its service name (what NSSM and "Start After" use) and its display name.
+#IFNDEF _struct_tWinServiceName
+    Struct tWinServiceName
+        String sServiceName
+        String sDisplayName
+    End_Struct
+#ENDIF
+
 // Struct used to create a service
 #IFNDEF _struct_tNSSMWinService
     Struct tNSSMWinService
@@ -105,6 +126,7 @@ Define CS_ManifestExtension         for ".manifest"
         String sAccountName
         String sPw
         String sCmdLineParam
+        String sDependOnService // The services that must be running before this one, separated by spaces.
     End_Struct
 #ENDIF
 

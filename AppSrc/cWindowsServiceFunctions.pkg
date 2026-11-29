@@ -207,9 +207,9 @@ Class cWindowsServiceFunctions is a cObject
     // Returns a struct with iRetval = 0 if successful
     //                   and sRetval string with a text message.
     Function CreateService tNSSMWinService NSSMWinService Returns tNSSMReply
-        String sPath sParams sTmp sRetval sProgramPath sServiceName
+        String sPath sParams sTmp sRetval sProgramPath sServiceName sDependOn sDependOnNote
         String[] sValueArray sValueArray2
-        Integer iRetval i iItems iStopRetval
+        Integer iRetval i iItems iStopRetval iDependOnRetval
         tNSSMReply NSSMReply NSSMTemp
 
         Get CheckServiceParameters NSSMWinService to NSSMReply
@@ -257,6 +257,18 @@ Class cWindowsServiceFunctions is a cObject
             Get ExternalProgramResult of ghoExternalProgramResult CS_NSSM_Program sParams sPath (&sValueArray2) to iStopRetval
             Move ("set" * sServiceName * CS_NSSM_AppStopMethodWindow * String(CI_NSSM_StopWaitMilliSeconds)) to sParams
             Get ExternalProgramResult of ghoExternalProgramResult CS_NSSM_Program sParams sPath (&sValueArray2) to iStopRetval
+
+            // The services to start before this one ("Start After" in the Services Manager) - usually the
+            // database server. Without it, a service that starts at boot can start before SQL Server and fail
+            // to connect. A failure here does not change iRetval (the service is installed); it is told in the reply.
+            Get NSSMDependOnServiceList NSSMWinService.sDependOnService to sDependOn
+            If (sDependOn <> "") Begin
+                Move ("set" * sServiceName * CS_NSSM_DependOnService * sDependOn) to sParams
+                Get ExternalProgramResult of ghoExternalProgramResult CS_NSSM_Program sParams sPath (&sValueArray2) to iDependOnRetval
+                If (iDependOnRetval <> 0) Begin
+                    Move (CS_WSUDependOnServiceFailed * Trim(NSSMWinService.sDependOnService)) to sDependOnNote
+                End
+            End
         End
 //        If (sValueArray[0] contains CS_ServiceInstallRequireAdminRights) Begin
 //            Send Stop_Box "Windows reports that installing a service requires Administrator rights. Cannot continue."
@@ -293,10 +305,35 @@ Class cWindowsServiceFunctions is a cObject
                 Move (sRetval + sTmp + CR_LF) to sRetval
             End
         Loop
-        Move sRetval to NSSMReply.sRetval
+        Move (sRetval + sDependOnNote) to NSSMReply.sRetval
         Send Cursor_Ready of Cursor_Control
 
         Function_Return NSSMReply
+    End_Function
+
+    // The service names for NSSM's DependOnService setting, from what the user typed in "Start After":
+    // names separated by spaces, commas or semicolons. Returns each name in double quotes, separated by a
+    // space - ready for the nssm.exe command line - or "" if no name was given.
+    // A name such as MSSQL$SQLEXPRESS is passed as it is: service names hold no spaces.
+    Function NSSMDependOnServiceList String sNames Returns String
+        String sList sName
+        String[] sParts
+        Integer iCount iItems
+
+        Move (Replaces(",", sNames, " ")) to sNames
+        Move (Replaces(";", sNames, " ")) to sNames
+        Move (Replaces('"', sNames, ""))  to sNames
+        Move (StrSplitToArray(Trim(sNames), " ")) to sParts
+        Move "" to sList
+        Move (SizeOfArray(sParts) - 1) to iItems
+        For iCount from 0 to iItems
+            Move (Trim(sParts[iCount])) to sName
+            If (sName <> "") Begin
+                Move (Trim(sList * ('"' + sName + '"'))) to sList
+            End
+        Loop
+
+        Function_Return sList
     End_Function
 
     // Starts the nssm.exe GUI.
@@ -405,6 +442,75 @@ Class cWindowsServiceFunctions is a cObject
         Send Cursor_Wait of Cursor_Control
 
         Function_Return sValueArrayReturn
+    End_Function
+
+    // True if sServiceName is the service of a database server: SQL Server's default instance, or a name that
+    // starts with one of CS_DatabaseServicePrefixes (not case-sensitive). SQL Server's helper services
+    // (SQLSERVERAGENT, SQLBrowser, SQLWriter, MSSQLServerOLAPService) are not.
+    Function IsDatabaseServiceName String sServiceName Returns Boolean
+        String[] sPrefixes
+        Integer iCount iItems
+        String sName sPrefix
+
+        Move (Uppercase(Trim(sServiceName))) to sName
+        If (sName = "") Begin
+            Function_Return False
+        End
+        If (sName = Uppercase(CS_SQLServerDefaultService)) Begin
+            Function_Return True
+        End
+        Move (StrSplitToArray(CS_DatabaseServicePrefixes, "|")) to sPrefixes
+        Move (SizeOfArray(sPrefixes) - 1) to iItems
+        For iCount from 0 to iItems
+            Move (Uppercase(sPrefixes[iCount])) to sPrefix
+            If (Left(sName, Length(sPrefix)) = sPrefix) Begin
+                Function_Return True
+            End
+        Loop
+
+        Function_Return False
+    End_Function
+
+    // The database server services installed on this computer (see IsDatabaseServiceName), sorted by
+    // service name - for the "Start After" pick list. Read from the registry, so it needs no admin rights.
+    Function EnumerateDatabaseServices Returns tWinServiceName[]
+        tWinServiceName[] Services
+        tWinServiceName Service
+        Handle hoRegistry hoArray
+        Integer iCount iItems
+        String sKey
+        Boolean bOpened bIsDatabase
+
+        Get Create (RefClass(cRegistry)) to hoRegistry
+        Set phRootKey      of hoRegistry to HKEY_LOCAL_MACHINE
+        Set pfAccessRights of hoRegistry to KEY_READ
+        Get OpenKey of hoRegistry CS_RegistryServicesPath to bOpened
+        If (bOpened = True) Begin
+            Get Create (RefClass(Array)) to hoArray
+            Get GetSubkeys of hoRegistry hoArray to iItems
+            Send CloseKey of hoRegistry
+            Decrement iItems
+            For iCount from 0 to iItems
+                Move (Value(hoArray, iCount)) to sKey
+                Get IsDatabaseServiceName sKey to bIsDatabase
+                If (bIsDatabase = True) Begin
+                    Move sKey to Service.sServiceName
+                    Move ""   to Service.sDisplayName
+                    Get OpenKey of hoRegistry (CS_RegistryServicesPath + "\" + sKey) to bOpened
+                    If (bOpened = True) Begin
+                        If (ValueExists(hoRegistry, CS_RegistryDisplayName)) Begin
+                            Get ReadString of hoRegistry CS_RegistryDisplayName to Service.sDisplayName
+                        End
+                        Send CloseKey of hoRegistry
+                    End
+                    Move Service to Services[SizeOfArray(Services)]
+                End
+            Loop
+            Send Destroy of hoArray
+        End
+        Send Destroy of hoRegistry
+
+        Function_Return (SortArray(Services))
     End_Function
 
     // Returns a string array with all user profiles for the current computer.

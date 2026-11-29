@@ -40,6 +40,7 @@ End_Object
 
 Use WinServiceLanguageConstants.h.pkg
 Use cWindowsServiceFunctions.pkg
+Use WinServiceTableUpgrade.pkg
 Use GlobalDateTimeFunctions.pkg   
 Use YesNoBox_Adm.dg
 
@@ -120,6 +121,59 @@ Object oApplication is a cApplication
 
         End
 
+        // A WinService table from an older version (unfolded before, or copied) lacks the "Start After" column.
+        Send UpgradeWinServiceTable
+
+    End_Procedure
+
+    // Gives a WinService table from an older version its DependOnService column ("Start After"), before the
+    // view opens the table; the records are kept (WinServiceTableUpgrade.pkg). A table that has the column is
+    // only opened and closed again. The restructure needs the table to itself: if another program has it open,
+    // the user is told and the program goes on, but the view will then report errors on the missing column.
+    Procedure UpgradeWinServiceTable
+        Handle hTable
+        Integer iRetval iCount
+        String sDataPath
+        Boolean bOpened bHasColumn
+
+        Move (WinServiceTableNumber()) to hTable
+        If (hTable = 0) Begin
+            Procedure_Return
+        End
+
+        Open hTable
+        Get_Attribute DF_FILE_OPENED of hTable to bOpened
+        If (bOpened = False) Begin
+            Procedure_Return
+        End
+        Move (WinServiceTableHasColumn(hTable, CS_WinServiceDependOnColumn)) to bHasColumn
+        Close hTable
+        If (bHasColumn = True) Begin
+            Procedure_Return
+        End
+
+        // The work folder of the restructure: the (first) data folder.
+        Get psDataPath of (phoWorkspace(Self)) to sDataPath
+        Get CountOfPaths of (phoWorkspace(Self)) sDataPath to iCount
+        If (iCount > 1) Begin
+            Get PathAtIndex of (phoWorkspace(Self)) sDataPath 1 to sDataPath
+        End
+        Get vFolderFormat sDataPath to sDataPath
+
+        Send Ignore_Error of Error_Object_Id DFERR_CANT_OPEN_DATA_FILE
+        Send Ignore_Error of Error_Object_Id DFERR_FILE_ACCESS_VIOLATION
+        Open hTable Mode DF_EXCLUSIVE
+        Send Trap_Error of Error_Object_Id DFERR_CANT_OPEN_DATA_FILE
+        Send Trap_Error of Error_Object_Id DFERR_FILE_ACCESS_VIOLATION
+        Get_Attribute DF_FILE_OPENED of hTable to bOpened
+        Move -1 to iRetval
+        If (bOpened = True) Begin
+            Move (WinServiceAddDependOnServiceColumn(hTable, sDataPath)) to iRetval
+        End
+        Close hTable
+        If (iRetval = -1) Begin
+            Send Stop_Box CS_WSUTableUpgradeFailed
+        End
     End_Procedure
 
     Procedure OnWorkspaceOpened

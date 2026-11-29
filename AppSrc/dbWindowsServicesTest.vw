@@ -21,11 +21,12 @@ Use cWindowsServiceFunctions.pkg
 Use vWin32fh.pkg
 
 Use AccountName.dg
+Use DatabaseServices.dg
 Use cWinServiceDataDictionary.dd
 
 Activate_View Activate_oWindowsServicesTest for oWindowsServicesTest
 Object oWindowsServicesTest is a dbView
-    Set Size to 231 402
+    Set Size to 246 402
     Set Location to 3 5
     Set Border_Style to Border_Thick
     Set View_Mode to Viewmode_Zoom
@@ -78,6 +79,7 @@ Object oWindowsServicesTest is a dbView
         Get Field_Current_Value of hoDD Field WinService.AccountName  to NSSMWinService.sAccountName
 
         Get Field_Current_Value of hoDD Field WinService.CmdLineParam to NSSMWinService.sCmdLineParam
+        Get Field_Current_Value of hoDD Field WinService.DependOnService to NSSMWinService.sDependOnService
 
         If (bDecryptPw = True) Begin
             Get Create (RefClass(cCryptographer)) to hoCryptographer
@@ -92,7 +94,7 @@ Object oWindowsServicesTest is a dbView
     End_Function
 
     Object oDFServiceProgram is a cRDCHeaderDbGroup
-        Set Size to 124 379
+        Set Size to 139 379
         Set Location to 9 12
         Set Label to "Software as a Service (SaaS)"
         Set Label to CS_WSUSaas
@@ -348,11 +350,31 @@ Object oWindowsServicesTest is a dbView
             Set Status_Help to CS_WSUPasswordHelp
         End_Object
 
+        // The services that must be running before this one - usually the database server. Set with NSSM's
+        // DependOnService when the service is created (cWindowsServiceFunctions CreateService).
+        Object oDependOnService_fm is a cRDCDbFormShadowTxt
+            Entry_Item WinService.DependOnService
+            Set Location to 118 63
+            Set Size to 13 245
+            Set Label to "Start After"
+            Set Label to CS_WSUDependOnService
+            Set Status_Help to CS_WSUDependOnServiceHelp
+            Set psShadowText to CS_WSUDependOnServiceShadow
+            Set Prompt_Object to oDatabaseServices_dg
+            Set peAnchors to anTopLeftRight
+
+            Procedure Prompt_Callback Integer hPrompt
+                Set peUpdateMode   of hPrompt to umPromptValue
+                Set piUpdateColumn of hPrompt to 1
+            End_Procedure
+
+        End_Object
+
     End_Object
 
     Object oServicesFunctions_grp is a cRDCHeaderGroup
         Set Size to 78 379
-        Set Location to 144 12
+        Set Location to 159 12
         Set Label to "Control Service"
         Set Label to CS_WSUServiceFunctionGroup
         Set psNote to CS_WSUServiceFunctionGroupN

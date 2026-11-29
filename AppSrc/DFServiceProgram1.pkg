@@ -15,6 +15,19 @@ Use cWinServiceDataDictionary.dd
 //    Set Main_DD to oWinServiceDataDictionary
 //    Set Server to oWinServiceDataDictionary
     
+    // Sent before the first OnProcess: answer True when the database can be used. DoProcess asks again
+    // every piDatabaseCheckSeconds (default 5) for at most piDatabaseWaitSeconds (default 120); if the
+    // database never answers, the program ends and NSSM starts it again.
+    // This sample uses the embedded database, which is always there, so it only checks that its table is
+    // open. A program on SQL Server logs in to the server here and answers whether that worked - and opens
+    // its tables here, or in OnProcess, rather than when the object is created (at boot, the server may
+    // not be ready yet then).
+    Function OnCheckDatabase Returns Boolean
+        Boolean bOpened
+        Get_Attribute DF_FILE_OPENED of WinService.File_Number to bOpened
+        Function_Return bOpened
+    End_Function
+
     Procedure OnProcess
         Send LogMessage "OnProcess"
         Send DoMyWork
