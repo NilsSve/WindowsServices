@@ -7,8 +7,8 @@
         },
         {
             "source": "https://github.com/NilsSve/Library-RDCToolsLib.git",
-            "sws": "RDC-Windows-Sub-Classes-Library.sws",
-            "version": "1.0.22"
+            "sws": "RDC-Tools-Library.sws",
+            "version": "1.0.24"
         },
         {
             "source": "https://github.com/NilsSve/Library-DFAbout.git",
